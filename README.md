@@ -113,7 +113,7 @@ When only one session is supervised, the session name is optional:
 | `/pi-supervise stop` | Stop monitoring all sessions without closing them |
 | `/pi-send <message>` | Send a message when one session is monitored |
 | `/pi-send <session> :: <message>` | Send a message to a named session |
-| `/pi-spawn -m <model> [-n <name>] [-d <dir>]` | Start and monitor a new Pi session |
+| `/pi-spawn [-m <model>] [-n <name>] [-d <dir>] [-p <provider>] [-t <thinking>]` | Start and monitor a new Pi session (`-m` optional when `piSupervisor.defaultModel` is set) |
 
 ## The `pi_supervisor` tool
 
@@ -151,6 +151,34 @@ supervise with `/pi-supervise` do not count. `0`, a negative number or a
 missing value means unlimited. When the limit is reached, `/pi-spawn` and the
 `spawn` tool action fail with a message naming the running sessions. Run
 `/reload` after changing the setting.
+
+## Set a default model
+
+To spawn without passing `-m` every time, set defaults under `piSupervisor`:
+
+```json
+{
+  "piSupervisor": {
+    "defaultModel": "openai-codex/gpt-5.6-terra",
+    "defaultThinking": "max"
+  }
+}
+```
+
+- **Everywhere:** put it in `~/.pi/agent/settings.json`.
+- **One project:** put it in that project's `.pi/settings.json`. Pi merges the
+  two key by key, so a project can override only `defaultModel` and still
+  inherit the global `defaultThinking` and `maxSessions`. Project settings load
+  only after you trust the project.
+
+| Key | Used when |
+| --- | --- |
+| `defaultModel` | `-m` / `model` is omitted |
+| `defaultProvider` | both the model and the provider are omitted (it belongs to `defaultModel`) |
+| `defaultThinking` | `-t` / `thinking` is omitted |
+
+Explicit arguments always win. With no model given and no `defaultModel` set,
+spawning fails with a message naming the setting. Run `/reload` after changing it.
 
 ## How monitoring works
 

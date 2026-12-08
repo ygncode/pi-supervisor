@@ -8,6 +8,7 @@ import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { classifyPane, type PiPaneStatus, type PaneClassification } from "./classifier";
 import { maxSessionsFromSettings, spawnLimitReason } from "./limits";
+import { resolveSpawnOptions, spawnDefaultsFromSettings } from "./defaults";
 import { notifySupervisor } from "./notifications";
 import {
   automaticCloseBlockReason,
@@ -515,8 +516,11 @@ export default function piSupervisor(pi: ExtensionAPI) {
     return `'${value.replaceAll("'", "'\\''")}'`;
   }
 
-  async function spawn(model: string, ctx: ExtensionContext, name?: string, dir?: string, provider?: string, thinking?: string): Promise<string> {
-    if (!model.trim()) throw new Error("A model is required, e.g. -m gpt-5.6-luna or -m provider/id");
+  async function spawn(requestedModel: string | undefined, ctx: ExtensionContext, name?: string, dir?: string, requestedProvider?: string, requestedThinking?: string): Promise<{ message: string; model: string; session: string }> {
+    const { model, provider, thinking } = resolveSpawnOptions(
+      { model: requestedModel, provider: requestedProvider, thinking: requestedThinking },
+      spawnDefaultsFromSettings(pi.getSettings()),
+    );
     const sessions = await listSessions();
     const session = name?.trim() || `pi-${model.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
     if (sessions.includes(session)) throw new Error(`tmux session already exists: ${session}`);
@@ -531,8 +535,8 @@ export default function piSupervisor(pi: ExtensionAPI) {
     if (limitReason) throw new Error(limitReason);
     const cwd = dir?.trim() || ctx.cwd;
     const flags = ["--model", model, "--name", session];
-    if (provider?.trim()) flags.push("--provider", provider.trim());
-    if (thinking?.trim()) flags.push("--thinking", thinking.trim());
+    if (provider) flags.push("--provider", provider);
+    if (thinking) flags.push("--thinking", thinking);
     const shell = `pi ${flags.map(shellQuote).join(" ")}`;
     const created = await tmux(["new-session", "-d", "-s", session, "-c", cwd, shell], 10_000);
     if (created.code !== 0) throw new Error(created.stderr || "tmux new-session failed");
@@ -545,7 +549,8 @@ export default function piSupervisor(pi: ExtensionAPI) {
     persist();
     startTimer();
     renderStatus(ctx);
-    return `Spawned managed Pi tmux session '${session}' (model ${model}${provider ? `, provider ${provider}` : ""}${thinking ? `, thinking ${thinking}` : ""}, cwd ${cwd}) and started supervising it. Completed clean-idle sessions auto-close after ${AUTO_CLOSE_MS / 60_000} minutes.`;
+    const message = `Spawned managed Pi tmux session '${session}' (model ${model}${provider ? `, provider ${provider}` : ""}${thinking ? `, thinking ${thinking}` : ""}, cwd ${cwd}) and started supervising it. Completed clean-idle sessions auto-close after ${AUTO_CLOSE_MS / 60_000} minutes.`;
+    return { message, model, session };
   }
 
   pi.on("session_start", async (_event, ctx) => {
@@ -649,7 +654,7 @@ export default function piSupervisor(pi: ExtensionAPI) {
   });
 
   pi.registerCommand("pi-spawn", {
-    description: "Spawn a new Pi tmux session with a given model and supervise it; usage: /pi-spawn -m <model> [-n <name>] [-d <dir>] [-p <provider>] [-t <thinking>]",
+    description: "Spawn a new Pi tmux session and supervise it; usage: /pi-spawn [-m <model>] [-n <name>] [-d <dir>] [-p <provider>] [-t <thinking>] (-m may be omitted when piSupervisor.defaultModel is set)",
     handler: async (args, ctx) => {
       try {
         const argv = args.trim().split(/\s+/).filter(Boolean);
@@ -658,12 +663,11 @@ export default function piSupervisor(pi: ExtensionAPI) {
           return index >= 0 ? argv[index + 1] : undefined;
         };
         const model = read("-m") || read("--model");
-        if (!model) throw new Error("Usage: /pi-spawn -m <model> [-n <name>] [-d <dir>] [-p <provider>] [-t <thinking>]");
         const name = read("-n") || read("--name");
         const dir = read("-d") || read("--dir");
         const provider = read("-p") || read("--provider");
         const thinking = read("-t") || read("--thinking");
-        ctx.ui.notify(await spawn(model, ctx, name, dir, provider, thinking), "info");
+        ctx.ui.notify((await spawn(model, ctx, name, dir, provider, thinking)).message, "info");
       } catch (error) {
         ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
       }
@@ -687,11 +691,11 @@ export default function piSupervisor(pi: ExtensionAPI) {
       action: StringEnum(["list", "start", "status", "capture", "send", "close", "cleanup", "stop", "spawn"] as const),
       session: Type.Optional(Type.String({ description: "tmux session name; required for capture/send/close when multiple sessions are watched; stop without it stops all" })),
       text: Type.Optional(Type.String({ description: "Text to send when action is send" })),
-      model: Type.Optional(Type.String({ description: "Model pattern for action spawn, e.g. gpt-5.6-luna or provider/id" })),
+      model: Type.Optional(Type.String({ description: "Model pattern for action spawn, e.g. gpt-5.6-luna or provider/id; defaults to piSupervisor.defaultModel when set" })),
       name: Type.Optional(Type.String({ description: "tmux session name for action spawn (defaults to pi-<model>)" })),
       dir: Type.Optional(Type.String({ description: "Working directory for action spawn (defaults to the current directory)" })),
-      provider: Type.Optional(Type.String({ description: "Provider name for action spawn, e.g. anthropic or openai" })),
-      thinking: Type.Optional(Type.String({ description: "Thinking level for action spawn: off, minimal, low, medium, high, xhigh, max" })),
+      provider: Type.Optional(Type.String({ description: "Provider name for action spawn, e.g. anthropic or openai; defaults to piSupervisor.defaultProvider only when model is also omitted" })),
+      thinking: Type.Optional(Type.String({ description: "Thinking level for action spawn: off, minimal, low, medium, high, xhigh, max; defaults to piSupervisor.defaultThinking when set" })),
     }),
     async execute(_toolCallId, params, _signal, onUpdate, ctx) {
       onUpdate?.({ content: [{ type: "text", text: `${params.action}…` }], details: { action: params.action } });
@@ -755,9 +759,8 @@ export default function piSupervisor(pi: ExtensionAPI) {
           return { content: [{ type: "text", text: text.slice(0, 20_000) }], details: { candidates: preview.candidates.map((item) => item.name), protected: preview.protectedSessions.length, dryRun: true } };
         }
         case "spawn": {
-          if (!params.model) throw new Error("model is required for spawn");
-          const message = await spawn(params.model, ctx, params.name, params.dir, params.provider, params.thinking);
-          return { content: [{ type: "text", text: message }], details: { model: params.model, session: params.name ?? `pi-${params.model}`, watched: [...watched.keys()] } };
+          const { message, model, session } = await spawn(params.model, ctx, params.name, params.dir, params.provider, params.thinking);
+          return { content: [{ type: "text", text: message }], details: { model, session, watched: [...watched.keys()] } };
         }
         case "stop": {
           const message = stop(params.session, ctx);
