@@ -127,7 +127,7 @@ Pi can call the `pi_supervisor` tool to manage sessions without slash commands. 
 - `close` — close one validated completed managed session
 - `cleanup` — preview eligible legacy sessions without deleting anything
 - `stop` — stop one or all monitors without closing sessions
-- `spawn` — start a new managed Pi session with a selected model
+- `spawn` — start a new managed Pi session with a selected model; pass `text` to give it a first prompt on its command line, so it starts working without waiting for idle and a separate `send`
 
 ## Limit how many sessions it spawns
 

@@ -516,7 +516,7 @@ export default function piSupervisor(pi: ExtensionAPI) {
     return `'${value.replaceAll("'", "'\\''")}'`;
   }
 
-  async function spawn(requestedModel: string | undefined, ctx: ExtensionContext, name?: string, dir?: string, requestedProvider?: string, requestedThinking?: string): Promise<{ message: string; model: string; session: string }> {
+  async function spawn(requestedModel: string | undefined, ctx: ExtensionContext, name?: string, dir?: string, requestedProvider?: string, requestedThinking?: string, prompt?: string): Promise<{ message: string; model: string; session: string }> {
     const { model, provider, thinking } = resolveSpawnOptions(
       { model: requestedModel, provider: requestedProvider, thinking: requestedThinking },
       spawnDefaultsFromSettings(pi.getSettings()),
@@ -537,6 +537,8 @@ export default function piSupervisor(pi: ExtensionAPI) {
     const flags = ["--model", model, "--name", session];
     if (provider) flags.push("--provider", provider);
     if (thinking) flags.push("--thinking", thinking);
+    // The first prompt goes after --, so text starting with - is not read as a flag.
+    if (prompt?.trim()) flags.push("--", prompt.trim());
     const shell = `pi ${flags.map(shellQuote).join(" ")}`;
     const created = await tmux(["new-session", "-d", "-s", session, "-c", cwd, shell], 10_000);
     if (created.code !== 0) throw new Error(created.stderr || "tmux new-session failed");
@@ -690,7 +692,7 @@ export default function piSupervisor(pi: ExtensionAPI) {
     parameters: Type.Object({
       action: StringEnum(["list", "start", "status", "capture", "send", "close", "cleanup", "stop", "spawn"] as const),
       session: Type.Optional(Type.String({ description: "tmux session name; required for capture/send/close when multiple sessions are watched; stop without it stops all" })),
-      text: Type.Optional(Type.String({ description: "Text to send when action is send" })),
+      text: Type.Optional(Type.String({ description: "Text to send when action is send. With spawn, the first prompt the new session starts on, passed on its command line, so there is no idle wait and no separate send; it runs after any folder-trust prompt is accepted" })),
       model: Type.Optional(Type.String({ description: "Model pattern for action spawn, e.g. gpt-5.6-luna or provider/id; defaults to piSupervisor.defaultModel when set" })),
       name: Type.Optional(Type.String({ description: "tmux session name for action spawn (defaults to pi-<model>)" })),
       dir: Type.Optional(Type.String({ description: "Working directory for action spawn (defaults to the current directory)" })),
@@ -759,7 +761,7 @@ export default function piSupervisor(pi: ExtensionAPI) {
           return { content: [{ type: "text", text: text.slice(0, 20_000) }], details: { candidates: preview.candidates.map((item) => item.name), protected: preview.protectedSessions.length, dryRun: true } };
         }
         case "spawn": {
-          const { message, model, session } = await spawn(params.model, ctx, params.name, params.dir, params.provider, params.thinking);
+          const { message, model, session } = await spawn(params.model, ctx, params.name, params.dir, params.provider, params.thinking, params.text);
           return { content: [{ type: "text", text: message }], details: { model, session, watched: [...watched.keys()] } };
         }
         case "stop": {
