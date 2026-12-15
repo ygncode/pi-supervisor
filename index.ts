@@ -7,8 +7,15 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { classifyPane, type PiPaneStatus, type PaneClassification } from "./classifier";
-import { maxSessionsFromSettings, spawnLimitReason } from "./limits";
-import { resolveSpawnOptions, spawnDefaultsFromSettings } from "./defaults";
+import {
+  globalMaxSessionsFromSettings,
+  globalSpawnLimitReason,
+  MANAGED_SESSIONS_FORMAT,
+  managedSessionsFromList,
+  maxSessionsFromSettings,
+  spawnLimitReason,
+} from "./limits";
+import { resolveSpawnOptions, spawnDefaultsFromSettings, spawnSessionName } from "./defaults";
 import { notifySupervisor } from "./notifications";
 import {
   automaticCloseBlockReason,
@@ -522,7 +529,7 @@ export default function piSupervisor(pi: ExtensionAPI) {
       spawnDefaultsFromSettings(pi.getSettings()),
     );
     const sessions = await listSessions();
-    const session = name?.trim() || `pi-${model.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
+    const session = spawnSessionName(name, model);
     if (sessions.includes(session)) throw new Error(`tmux session already exists: ${session}`);
     // Only this supervisor's live spawned sessions count; closed ones free a slot.
     const owner = ctx.sessionManager.getSessionId();
@@ -533,6 +540,14 @@ export default function piSupervisor(pi: ExtensionAPI) {
     }
     const limitReason = spawnLimitReason(maxSessionsFromSettings(pi.getSettings()), mine);
     if (limitReason) throw new Error(limitReason);
+    // The global cap counts every supervisor's spawned sessions on this machine.
+    const globalLimit = globalMaxSessionsFromSettings(pi.getSettings());
+    if (globalLimit !== undefined) {
+      const listed = await tmux(["list-sessions", "-F", MANAGED_SESSIONS_FORMAT], 5_000);
+      const running = listed.code === 0 ? managedSessionsFromList(listed.stdout) : [];
+      const globalReason = globalSpawnLimitReason(globalLimit, running);
+      if (globalReason) throw new Error(globalReason);
+    }
     const cwd = dir?.trim() || ctx.cwd;
     const flags = ["--model", model, "--name", session];
     if (provider) flags.push("--provider", provider);
@@ -694,7 +709,7 @@ export default function piSupervisor(pi: ExtensionAPI) {
       session: Type.Optional(Type.String({ description: "tmux session name; required for capture/send/close when multiple sessions are watched; stop without it stops all" })),
       text: Type.Optional(Type.String({ description: "Text to send when action is send. With spawn, the first prompt the new session starts on, passed on its command line, so there is no idle wait and no separate send; it runs after any folder-trust prompt is accepted" })),
       model: Type.Optional(Type.String({ description: "Model pattern for action spawn, e.g. gpt-5.6-luna or provider/id; defaults to piSupervisor.defaultModel when set" })),
-      name: Type.Optional(Type.String({ description: "tmux session name for action spawn (defaults to pi-<model>)" })),
+      name: Type.Optional(Type.String({ description: "tmux session name for action spawn; always prefixed with pi-supervisor- (defaults to pi-supervisor-<model>)" })),
       dir: Type.Optional(Type.String({ description: "Working directory for action spawn (defaults to the current directory)" })),
       provider: Type.Optional(Type.String({ description: "Provider name for action spawn, e.g. anthropic or openai; defaults to piSupervisor.defaultProvider only when model is also omitted" })),
       thinking: Type.Optional(Type.String({ description: "Thinking level for action spawn: off, minimal, low, medium, high, xhigh, max; defaults to piSupervisor.defaultThinking when set" })),

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { NO_MODEL_MESSAGE, resolveSpawnOptions, spawnDefaultsFromSettings } from "./defaults";
+import { NO_MODEL_MESSAGE, resolveSpawnOptions, spawnDefaultsFromSettings, spawnSessionName } from "./defaults";
 
 // Missing, empty and non-string values are ignored.
 assert.deepEqual(spawnDefaultsFromSettings(undefined), { model: undefined, provider: undefined, thinking: undefined });
@@ -41,5 +41,12 @@ assert.deepEqual(resolveSpawnOptions({ model: "x/model" }, { model: "d/model", p
   model: "x/model",
   thinking: "max",
 });
+
+
+// Spawned session names always start with pi-supervisor-.
+assert.equal(spawnSessionName(undefined, "openai/gpt-5"), "pi-supervisor-openai-gpt-5");
+assert.equal(spawnSessionName("  ", "m"), "pi-supervisor-m");
+assert.equal(spawnSessionName("code-review", "m"), "pi-supervisor-code-review");
+assert.equal(spawnSessionName("pi-supervisor-code-review", "m"), "pi-supervisor-code-review");
 
 console.log("defaults tests passed");

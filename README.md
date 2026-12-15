@@ -68,6 +68,8 @@ For example:
 
 Use a model available in your own Pi configuration. The new agent starts in a detached tmux session and is supervised automatically.
 
+Spawned tmux session names always start with `pi-supervisor-`. The example above creates `pi-supervisor-code-review`; without `-n`, the name is `pi-supervisor-<model>`. A name that already has the prefix is used as is.
+
 ### Supervise an existing agent
 
 If a Pi session is already running inside tmux:
@@ -88,8 +90,8 @@ If there is more than one session to choose from, Pi shows a selector.
 
 ```text
 /pi-supervise status
-/pi-send code-review :: Run the tests and report any failures.
-/pi-supervise close code-review
+/pi-send pi-supervisor-code-review :: Run the tests and report any failures.
+/pi-supervise close pi-supervisor-code-review
 ```
 
 `close` succeeds only for an unattached supervisor-managed session that is idle and does not show a dialog or unresolved failure. The supervising model is also instructed to close an agent after validating successful completion.
@@ -151,6 +153,24 @@ supervise with `/pi-supervise` do not count. `0`, a negative number or a
 missing value means unlimited. When the limit is reached, `/pi-spawn` and the
 `spawn` tool action fail with a message naming the running sessions. Run
 `/reload` after changing the setting.
+
+### Global limit across all supervisors
+
+By default at most 6 spawned agents run at once across the Pi, Claude Code, Codex and
+Antigravity supervisors together. To change that cap, set
+`supervisors.maxSessions`:
+
+```json
+{
+  "supervisors": { "maxSessions": 6 }
+}
+```
+
+It counts every supervisor-spawned session still running in tmux on this
+machine, whichever supervisor or Pi session spawned it. It applies on top of
+the per-supervisor limit: a spawn fails if either limit is reached. Sessions you
+started yourself do not count. The default is 6; set `0` to turn the global
+limit off. Run `/reload` after changing it.
 
 ## Set a default model
 

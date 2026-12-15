@@ -51,3 +51,15 @@ export function resolveSpawnOptions(
   const thinking = nonEmpty(explicit.thinking) ?? defaults.thinking;
   return { model, ...(provider ? { provider } : {}), ...(thinking ? { thinking } : {}) };
 }
+
+export const SESSION_PREFIX = "pi-supervisor-";
+
+/**
+ * tmux session name for a spawned agent. Every spawned session starts with
+ * `pi-supervisor-`: an explicit name gets the prefix unless it already has it,
+ * and an omitted name becomes `pi-supervisor-<model>`.
+ */
+export function spawnSessionName(name: string | undefined, model: string): string {
+  const base = (name?.trim() || model).replace(/[^a-zA-Z0-9._-]/g, "-");
+  return base.startsWith(SESSION_PREFIX) ? base : `${SESSION_PREFIX}${base}`;
+}
